@@ -22,4 +22,10 @@ export class ChatReadState {
 
   @Column({ type: 'timestamptz' })
   lastReadAt: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  previousReadAt: Date | null;
+
+  @Column({ default: false })
+  markedUnread: boolean;
 }

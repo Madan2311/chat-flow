@@ -166,7 +166,7 @@ export function NewChatModal({ open, onClose }: NewChatModalProps) {
 
         {isGroup && (
           <Input
-            label="Nombre del grupo (opcional)"
+            label="Nombre del grupo"
             name="groupName"
             value={groupName}
             onChange={(event) => setGroupName(event.target.value)}
@@ -197,7 +197,7 @@ export function NewChatModal({ open, onClose }: NewChatModalProps) {
             <Button
               type="submit"
               loading={submitting}
-              disabled={selected.length === 0}
+              disabled={selected.length === 0 || (isGroup && groupName === "")}
             >
               {submitting ? "Creando…" : "Crear chat"}
             </Button>

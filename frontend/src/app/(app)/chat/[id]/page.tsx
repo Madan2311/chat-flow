@@ -204,7 +204,6 @@ export default function ChatDetailPage() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            // En escritorio Enter envía; en móvil Enter agrega un salto de línea
             const isDesktop = window.matchMedia("(min-width: 768px)").matches;
             if (isDesktop && event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();

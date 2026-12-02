@@ -18,3 +18,6 @@ export const fetchMessages = (token: string, chatId: string, options: { before?:
 
 export const markChatAsRead = (token: string, chatId: string) =>
   api<{ ok: boolean }>(`/chats/${chatId}/read`, { method: 'POST', token });
+
+export const markChatAsUnread = (token: string, chatId: string) =>
+  api<{ unreadCount: number; markedUnread: boolean }>(`/chats/${chatId}/unread`, { method: 'POST', token });

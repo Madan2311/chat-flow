@@ -16,7 +16,7 @@ import { CreateChatDto } from './dto/create-chat.dto';
 @UseGuards(JwtAuthGuard)
 @Controller('chats')
 export class ChatsController {
-  constructor(private readonly chatsService: ChatsService) {}
+  constructor(private readonly chatsService: ChatsService) { }
 
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateChatDto) {
@@ -42,5 +42,10 @@ export class ChatsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.chatsService.markAsRead(id, user.id);
+  }
+
+  @Post(':id/unread')
+  markAsUnread(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.chatsService.markAsUnread(id, user.id);
   }
 }

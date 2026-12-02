@@ -17,6 +17,7 @@ export interface Chat {
   createdAt: string;
   lastMessage?: Message | null;
   unreadCount?: number;
+  markedUnread?: boolean;
 }
 export interface Message {
   id: string;

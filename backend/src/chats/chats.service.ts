@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { Message } from '../messages/entities/message.entity';
 import { UsersService } from '../users/users.service';
 import { CreateChatDto } from './dto/create-chat.dto';
@@ -35,7 +35,7 @@ export class ChatsService {
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     private readonly usersService: UsersService,
     private readonly events: EventEmitter2,
-  ) {}
+  ) { }
 
   async create(userId: string, dto: CreateChatDto) {
     const otherIds = [...new Set(dto.participantIds)].filter(
@@ -57,6 +57,10 @@ export class ChatsService {
     if (!isGroup) {
       const existingId = await this.findDirectChatId(userId, otherIds[0]);
       if (existingId) return this.findOneForUser(existingId, userId);
+    }
+
+    if (isGroup && !dto.name) {
+      throw new BadRequestException('Debes proporcionar un nombre para el grupo');
     }
 
     const chat = await this.chats.save(
@@ -95,22 +99,14 @@ export class ChatsService {
       [ids],
     );
 
-    const unreadRows: UnreadRow[] = await this.messages.query(
-      `SELECT m."chatId", COUNT(*)::int AS count
-       FROM messages m
-       LEFT JOIN chat_read_states r
-         ON r."chatId" = m."chatId" AND r."userId" = $1
-       WHERE m."chatId" = ANY($2)
-         AND m."senderId" <> $1
-         AND (r."lastReadAt" IS NULL OR m."createdAt" > r."lastReadAt")
-       GROUP BY m."chatId"`,
-      [userId, ids],
-    );
-
+    const unreadByChat = await this.countUnread(userId, ids);
     const lastByChat = new Map(lastRows.map((row) => [row.chatId, row]));
-    const unreadByChat = new Map(
-      unreadRows.map((row) => [row.chatId, row.count]),
-    );
+    const marked = await this.readStates.find({
+      select: { id: true, chat: { id: true } },
+      relations: { chat: true },
+      where: { user: { id: userId }, chat: { id: In(ids) }, markedUnread: true },
+    });
+    const markedIds = new Set(marked.map((state) => state.chat.id));
 
     return chats.map((chat) => {
       const last = lastByChat.get(chat.id);
@@ -118,14 +114,15 @@ export class ChatsService {
         ...chat,
         lastMessage: last
           ? {
-              id: last.id,
-              chatId: chat.id,
-              content: last.content,
-              createdAt: last.createdAt,
-              sender: { id: last.senderId, name: last.senderName },
-            }
+            id: last.id,
+            chatId: chat.id,
+            content: last.content,
+            createdAt: last.createdAt,
+            sender: { id: last.senderId, name: last.senderName },
+          }
           : null,
         unreadCount: unreadByChat.get(chat.id) ?? 0,
+        markedUnread: markedIds.has(chat.id),
       };
     });
   }
@@ -148,13 +145,53 @@ export class ChatsService {
     const existing = await this.readStates.findOne({
       where: { chat: { id: chatId }, user: { id: userId } },
     });
-    const state =
-      existing ??
-      this.readStates.create({ chat: { id: chatId }, user: { id: userId } });
+    const unread = (await this.countUnread(userId, [chatId])).get(chatId) ?? 0;
+    const state = existing ?? this.readStates.create({ chat: { id: chatId }, user: { id: userId } });
+    if (unread > 0) {
+      state.previousReadAt = existing?.lastReadAt ?? new Date(0);
+    }
     state.lastReadAt = new Date();
+    state.markedUnread = false;
     await this.readStates.save(state);
 
     return { ok: true };
+  }
+
+  async markAsUnread(chatId: string, userId: string) {
+    await this.findOneForUser(chatId, userId);
+
+    const existing = await this.readStates.findOne({
+      where: { chat: { id: chatId }, user: { id: userId } },
+    });
+    const state =
+      existing ??
+      this.readStates.create({
+        chat: { id: chatId },
+        user: { id: userId },
+        lastReadAt: new Date(),
+      });
+
+    if (state.previousReadAt) {
+      state.lastReadAt = state.previousReadAt;
+    } else {
+      const last = await this.messages.findOne({
+        where: { chat: { id: chatId }, sender: { id: Not(userId) } },
+        order: { createdAt: 'DESC' },
+      });
+      if (last) state.lastReadAt = new Date(last.createdAt.getTime() - 1);
+    }
+    state.previousReadAt = null;
+    await this.readStates.save(state);
+
+    const unreadCount =
+      (await this.countUnread(userId, [chatId])).get(chatId) ?? 0;
+
+    if (unreadCount === 0) {
+      state.markedUnread = true;
+      await this.readStates.save(state);
+    }
+
+    return { unreadCount, markedUnread: unreadCount === 0 };
   }
 
   isParticipant(chatId: string, userId: string) {
@@ -185,5 +222,20 @@ export class ChatsService {
       .having('COUNT(DISTINCT p.id) = 2')
       .getRawOne<{ id: string }>();
     return chat?.id ?? null;
+  }
+
+  private async countUnread(userId: string, chatIds: string[]) {
+    const rows: UnreadRow[] = await this.messages.query(
+      `SELECT m."chatId", COUNT(*)::int AS count
+       FROM messages m
+       LEFT JOIN chat_read_states r
+         ON r."chatId" = m."chatId" AND r."userId" = $1
+       WHERE m."chatId" = ANY($2)
+         AND m."senderId" <> $1
+         AND (r."lastReadAt" IS NULL OR m."createdAt" > r."lastReadAt")
+       GROUP BY m."chatId"`,
+      [userId, chatIds],
+    );
+    return new Map(rows.map((row) => [row.chatId, row.count]));
   }
 }
